@@ -1,0 +1,21 @@
+# Python deps for the toy vehicle detector.
+#
+# Install inside a venv created with --system-site-packages so that the
+# apt-installed picamera2 / libcamera bindings stay importable.
+#
+# IMPORTANT: torch and torchvision are deliberately NOT listed here. Since
+# PyTorch 2.11, plain `pip install torch` on aarch64 Linux resolves to the
+# CUDA-enabled wheel on PyPI, which drags in several GB of nvidia-* libraries
+# that a Raspberry Pi can never use. setup.sh installs CPU-only torch first,
+# from https://download.pytorch.org/whl/cpu, and by the time pip reads this
+# file the ultralytics torch requirement is already satisfied.
+#
+# So install in this order (setup.sh does it for you):
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+#   pip install -r requirements.txt
+#
+# Export-only extras (ncnn, onnx) are installed automatically by ultralytics
+# the first time you run an export, so they are intentionally not pinned here.
+
+ultralytics==8.4.103
+flask==3.1.0

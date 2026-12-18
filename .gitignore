@@ -1,0 +1,40 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Large downloaded base models (fetched again by setup.sh / Ultralytics)
+yolo26n.pt
+yolov8s-worldv2.pt
+*.onnx
+models/*
+!models/toycars_ncnn_model/
+recordings/
+
+# Training: keep the final dataset, skip raw captures, backups and generated files
+training/data/
+training/data.yaml
+training/*.jpg
+training/dataset/**/*.cache
+diagnose_*.jpg
+
+# Training run: keep the metrics, plots and best weights, skip the duplicate last.pt
+runs/*
+!runs/detect/
+runs/detect/*
+!runs/detect/toycars/
+runs/detect/toycars/weights/last.pt
+
+# Controller runtime state
+stage1/demand.txt
+*.csv
+!runs/detect/toycars/results.csv
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+
+# Original 123 MB screen recording (over GitHub's 100 MB limit); docs/demo/live_demo.mp4 is the compressed copy
+Live demo/

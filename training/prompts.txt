@@ -1,0 +1,14 @@
+# Text prompts used by autolabel.py to pre-label your photos.
+#
+# Format:  <class name> = prompt | prompt | prompt
+#
+# The class name must match a line in classes.txt, and the order of classes.txt
+# defines the numeric class ids that end up in the label files.
+#
+# Prompts are fed to an open-vocabulary model (YOLO-World). Several prompts per
+# class is better than one: whichever scores highest for a given object wins.
+# Measured on real die-cast photos, "toy car" and "toy truck" work well, where
+# plain COCO models score toys at noise level.
+
+car = toy car | miniature model car | die-cast toy car
+truck = toy truck | toy pickup truck | miniature model truck

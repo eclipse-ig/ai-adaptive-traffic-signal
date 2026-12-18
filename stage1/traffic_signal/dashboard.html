@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adaptive Traffic Signal</title>
+<style>
+  /* Tokens: dark is the default (a signal dashboard usually runs on a dim
+     screen); light is its own selected set, not an inversion. */
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface: #1a1a19;
+    --surface-2: #222220;
+    --ink-1: #f0efec;
+    --ink-2: #c3c2b7;
+    --muted: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10);
+    --road: #2b2b29;
+    --road-mark: #4a4a46;
+    --series-1: #3987e5;
+    --series-1-track: rgba(57, 135, 229, 0.20);
+    --good: #0ca30c;
+    --warning: #fab219;
+    --serious: #ec835a;
+    --critical: #d03b3b;
+    --cls-car: #3987e5;
+    --cls-truck: #d95926;
+    --cls-bus: #199e70;
+    --cls-motorcycle: #c98500;
+    --cls-bicycle: #d55181;
+    --cls-train: #0ca30c;
+    --cls-other: #898781;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --page: #f9f9f7;
+      --surface: #fcfcfb;
+      --surface-2: #f3f2ee;
+      --ink-1: #0b0b0b;
+      --ink-2: #52514e;
+      --muted: #898781;
+      --grid: #e1e0d9;
+      --axis: #c3c2b7;
+      --border: rgba(11, 11, 11, 0.10);
+      --road: #dedcd5;
+      --road-mark: #f9f9f7;
+      --series-1: #2a78d6;
+      --series-1-track: rgba(42, 120, 214, 0.16);
+      --cls-car: #2a78d6;
+      --cls-truck: #eb6834;
+      --cls-bus: #1baf7a;
+      --cls-motorcycle: #eda100;
+      --cls-bicycle: #e87ba4;
+      --cls-train: #008300;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink-1);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 18px 18px 40px;
+         transition: opacity .3s ease; }
+  main.stale { opacity: .55; }
+
+  header { display: flex; flex-wrap: wrap; align-items: flex-end;
+           justify-content: space-between; gap: 10px 20px; margin-bottom: 16px; }
+  h1 { font-size: 1.25rem; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--ink-2); font-size: .82rem; margin-top: 2px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+          border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
+          font-size: .76rem; color: var(--ink-2); white-space: nowrap; }
+  .pill b { color: var(--ink-1); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+         background: var(--muted); }
+
+  .grid { display: grid; gap: 14px; }
+  .row-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .row-bottom { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+  .side { display: grid; gap: 14px; align-content: start; }
+  @media (max-width: 900px) {
+    .row-top, .row-bottom { grid-template-columns: minmax(0, 1fr); }
+  }
+  .card { background: var(--surface); border: 1px solid var(--border);
+          border-radius: 12px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: .78rem; font-weight: 600; color: var(--ink-2);
+             margin: 0 0 10px; letter-spacing: .01em; }
+  .stack { margin-top: 14px; }
+
+  /* junction */
+  .junction-card { display: flex; flex-direction: column; }
+  #junction { width: 100%; max-width: 460px; margin: 0 auto; display: block; }
+  #junction text { font-family: inherit; }
+
+  /* now */
+  .hero { font-size: 60px; font-weight: 650; line-height: 1; letter-spacing: -.02em; }
+  .hero small { font-size: 22px; font-weight: 500; color: var(--ink-2); margin-left: 4px; }
+  .now-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .now-label { font-size: 1rem; font-weight: 600; margin-top: 8px; }
+  .now-meta { color: var(--ink-2); font-size: .82rem; margin-top: 2px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+           border-radius: 999px; background: var(--surface-2); font-size: .74rem;
+           font-weight: 600; color: var(--ink-1); white-space: nowrap; }
+  .thin { height: 4px; background: var(--surface-2); border-radius: 99px;
+          overflow: hidden; margin-top: 12px; }
+  .thin > i { display: block; height: 100%; width: 0; border-radius: 99px;
+              background: var(--ink-2); transition: width .25s linear; }
+
+  /* stat */
+  .stat { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .stat .v { font-size: 28px; font-weight: 650; line-height: 1.1; }
+  .stat .u { color: var(--ink-2); font-size: .9rem; }
+  .meter { position: relative; height: 8px; border-radius: 99px;
+           background: var(--series-1-track); margin-top: 12px; }
+  .meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;
+               background: var(--series-1); transition: width .3s ease; }
+  .meter.range > i { left: auto; }
+  .scale { display: flex; justify-content: space-between; color: var(--muted);
+           font-size: .72rem; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .note { color: var(--ink-2); font-size: .8rem; margin-top: 8px; }
+  .note.warn { color: var(--ink-1); }
+  ul.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0;
+             margin: 12px 0 0; }
+  ul.chips li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+                border-radius: 999px; background: var(--surface-2); font-size: .8rem; }
+  ul.chips li b { font-weight: 650; }
+
+  /* timeline */
+  .timeline-wrap { position: relative; padding-top: 4px; }
+  .track { display: flex; gap: 2px; height: 28px; }
+  .seg { border-radius: 4px; min-width: 0; transition: opacity .2s ease; cursor: default; }
+  .seg.green { background: var(--good); }
+  .seg.amber { background: var(--warning); }
+  .seg.red { background: var(--axis); }
+  .seg.future { opacity: .42; }
+  .seg:hover, .seg:focus-visible { outline: 2px solid var(--ink-1); outline-offset: 1px; }
+  .groups { display: flex; gap: 2px; margin-top: 6px; }
+  .groups div { min-width: 0; font-size: .74rem; color: var(--ink-2); white-space: nowrap;
+                overflow: hidden; text-overflow: ellipsis; padding-right: 4px; }
+  .groups div.on { color: var(--ink-1); font-weight: 600; }
+  .cursor { position: absolute; top: 0; height: 36px; width: 2px; margin-left: -1px;
+            background: var(--ink-1); border-radius: 2px; transition: left .25s linear;
+            pointer-events: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; color: var(--ink-2);
+            font-size: .74rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .key { width: 12px; height: 8px; border-radius: 2px; display: inline-block; }
+  .key.line { height: 2px; border-radius: 1px; }
+
+  /* history chart */
+  .chart { position: relative; }
+  #history { display: block; width: 100%; height: 220px; outline: none; }
+  #history:focus-visible { outline: 2px solid var(--series-1); outline-offset: 4px;
+                           border-radius: 6px; }
+  .tooltip { position: fixed; z-index: 10; pointer-events: none; padding: 7px 10px;
+             border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
+             box-shadow: 0 6px 18px rgba(0,0,0,.25); font-size: .78rem; color: var(--ink-2);
+             display: none; white-space: nowrap; }
+  .tooltip strong { color: var(--ink-1); font-size: .95rem; display: block; }
+
+  /* table */
+  table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 6px 6px;
+       border-bottom: 1px solid var(--grid); }
+  td { padding: 7px 6px; border-bottom: 1px solid var(--grid); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .empty { color: var(--muted); font-size: .82rem; padding: 8px 0; }
+
+  /* video */
+  .video-card { display: none; }
+  .video-card.on { display: block; }
+  /* fixed 4:3 box, so the layout does not jump before the first frame */
+  .stage { background: #000; border-radius: 8px; overflow: hidden; line-height: 0;
+           aspect-ratio: 4 / 3; max-height: 70vh; margin: 0 auto; }
+  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+  footer { margin-top: 16px; color: var(--muted); font-size: .76rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden;
+             clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<main id="main">
+  <header>
+    <div>
+      <h1>Adaptive Traffic Signal</h1>
+      <div class="sub" id="source">Four-way junction · north adaptive from the camera</div>
+    </div>
+    <div class="pills" id="pills" aria-live="polite"></div>
+  </header>
+
+  <div class="grid row-top">
+    <section class="card junction-card" aria-labelledby="h-junction">
+      <h2 id="h-junction">Junction</h2>
+      <svg id="junction" viewBox="0 0 320 320" role="img"
+           aria-label="Top-down view of the junction and its four signals"></svg>
+    </section>
+
+    <div class="side">
+      <section class="card" aria-labelledby="h-now">
+        <h2 id="h-now">Now</h2>
+        <div class="now-row">
+          <div class="hero" id="remaining" aria-live="off">--</div>
+          <span class="badge" id="serving-badge"><span class="dot"></span><span>--</span></span>
+        </div>
+        <div class="now-label" id="now-label">Waiting for the controller…</div>
+        <div class="now-meta" id="now-meta">&nbsp;</div>
+        <div class="thin"><i id="interval-progress"></i></div>
+      </section>
+
+      <section class="card" aria-labelledby="h-demand">
+        <h2 id="h-demand">North demand (camera)</h2>
+        <div class="stat">
+          <span class="v" id="score">--</span><span class="u">PCU</span>
+          <span class="badge" id="band"><span class="dot"></span><span>--</span></span>
+        </div>
+        <div class="meter" aria-hidden="true"><i id="capacity-fill" style="width:0"></i></div>
+        <div class="note" id="capacity-note">&nbsp;</div>
+        <ul class="chips" id="chips"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="h-green">
+        <h2 id="h-green">North green, last grant</h2>
+        <div class="stat">
+          <span class="v" id="granted">--</span><span class="u">s</span>
+          <span class="badge" id="grant-kind"><span class="dot"></span><span>--</span></span>
+        </div>
+        <div class="meter" aria-hidden="true"><i id="green-fill" style="width:0"></i></div>
+        <div class="scale"><span id="gmin">min</span><span id="gmax">max</span></div>
+        <div class="note" id="grant-note">&nbsp;</div>
+      </section>
+    </div>
+  </div>
+
+  <section class="card video-card stack" id="video-card" aria-labelledby="h-video">
+    <h2 id="h-video">Camera · north approach</h2>
+    <div class="stage"><img id="video" alt="Live camera view of the north approach with detected vehicles outlined"></div>
+  </section>
+
+  <section class="card stack" aria-labelledby="h-cycle">
+    <h2 id="h-cycle">Signal cycle</h2>
+    <div class="timeline-wrap">
+      <div class="track" id="track"></div>
+      <div class="cursor" id="cursor" style="left:0"></div>
+      <div class="groups" id="groups"></div>
+    </div>
+    <div class="legend">
+      <span><i class="key" style="background:var(--good)"></i>green</span>
+      <span><i class="key" style="background:var(--warning)"></i>amber</span>
+      <span id="key-allred"><i class="key" style="background:var(--axis)"></i>all red</span>
+      <span>amber hands straight over to the next green · north is adaptive; east, south, west fixed</span>
+      <span id="cycle-total"></span>
+    </div>
+  </section>
+
+  <div class="grid row-bottom stack">
+    <section class="card" aria-labelledby="h-history">
+      <h2 id="h-history">North demand, last 3 minutes</h2>
+      <div class="chart">
+        <svg id="history" tabindex="0" role="img"
+             aria-label="Line chart of north demand in PCU over the last three minutes. Use left and right arrow keys to read values."></svg>
+      </div>
+      <div class="legend">
+        <span><i class="key line" style="background:var(--series-1)"></i>demand (PCU, 3 s median)</span>
+        <span><i class="key" style="background:var(--good);opacity:.35"></i>north green</span>
+        <span><i class="key line" style="background:var(--muted)"></i>lane capacity</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-cycles">
+      <h2 id="h-cycles">Recent cycles</h2>
+      <table>
+        <thead><tr><th>Cycle</th><th class="n">Demand</th><th class="n">Green</th><th>Outcome</th></tr></thead>
+        <tbody id="cycles"></tbody>
+      </table>
+      <div class="empty" id="cycles-empty">No cycles yet.</div>
+    </section>
+  </div>
+
+  <footer id="formula">&nbsp;</footer>
+</main>
+<div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+const APPROACHES = ["north", "east", "south", "west"];
+const NAMES = {north: "North", east: "East", south: "South", west: "West"};
+const LAMP_VAR = {RED: "--critical", AMBER: "--warning", GREEN: "--good"};
+const KIND = {   // how north's green was decided: label + status token
+  adaptive:      ["adaptive", "--series-1"],
+  minimum:       ["at minimum", "--series-1"],
+  maximum:       ["lane full, at maximum", "--warning"],
+  oversaturated: ["oversaturated", "--critical"],
+  skipped:       ["skipped, north empty", "--muted"],
+  unknown:       ["demand unknown", "--serious"],
+  fixed:         ["fixed mode", "--muted"],
+};
+const BAND = {LOW: "--good", MEDIUM: "--warning", HIGH: "--serious", UNKNOWN: "--muted"};
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const el = (tag, attrs = {}, parent) => {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (parent) parent.append(n);
+  return n;
+};
+const fmt = (v, d = 1) => (v == null || Number.isNaN(v)) ? "--" : Number(v).toFixed(d);
+
+function setBadge(node, label, token) {
+  node.firstElementChild.style.background = `var(${token})`;
+  node.lastElementChild.textContent = label;
+}
+
+/* ---------------------------------------------------------------- tooltip */
+const tip = $("tooltip");
+function showTip(x, y, strong, rest) {
+  tip.replaceChildren();
+  const s = document.createElement("strong"); s.textContent = strong; tip.append(s);
+  for (const line of rest) { const d = document.createElement("div"); d.textContent = line; tip.append(d); }
+  tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(window.innerWidth - w - 8, x + 14) + "px";
+  tip.style.top = Math.max(8, y - h - 12) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+/* ---------------------------------------------------------------- junction */
+const J = {};
+function buildJunction() {
+  const svg = $("junction");
+  el("rect", {x: 112, y: 0, width: 96, height: 320, fill: "var(--road)"}, svg);
+  el("rect", {x: 0, y: 112, width: 320, height: 96, fill: "var(--road)"}, svg);
+  // lane dividers (decorative road paint, not data)
+  const paint = {stroke: "var(--road-mark)", "stroke-width": 2, "stroke-dasharray": "8 8"};
+  el("line", {x1: 160, y1: 0, x2: 160, y2: 104, ...paint}, svg);
+  el("line", {x1: 160, y1: 216, x2: 160, y2: 320, ...paint}, svg);
+  el("line", {x1: 0, y1: 160, x2: 104, y2: 160, ...paint}, svg);
+  el("line", {x1: 216, y1: 160, x2: 320, y2: 160, ...paint}, svg);
+  // arms: highlight wash + arrow, one per approach
+  const ARM = {
+    north: {rect: [112, 0, 96, 108], arrow: "M160 46 L160 92 M150 80 L160 94 L170 80", stop: [112, 108, 208, 108]},
+    east:  {rect: [212, 112, 108, 96], arrow: "M274 160 L228 160 M240 150 L226 160 L240 170", stop: [212, 112, 212, 208]},
+    south: {rect: [112, 212, 96, 108], arrow: "M160 274 L160 228 M150 240 L160 226 L170 240", stop: [112, 212, 208, 212]},
+    west:  {rect: [0, 112, 108, 96], arrow: "M46 160 L92 160 M80 150 L94 160 L80 170", stop: [108, 112, 108, 208]},
+  };
+  const HEAD = {north: [220, 52], east: [222, 220], south: [84, 224], west: [82, 52]};
+  const LABEL = {north: [160, 16], east: [306, 152], south: [160, 312], west: [14, 152]};
+  for (const a of APPROACHES) {
+    const g = el("g", {}, svg);
+    const [x, y, w, h] = ARM[a].rect;
+    const wash = el("rect", {x, y, width: w, height: h, fill: "transparent"}, g);
+    const arrow = el("path", {d: ARM[a].arrow, fill: "none", stroke: "transparent",
+                             "stroke-width": 4, "stroke-linecap": "round", "stroke-linejoin": "round"}, g);
+    const [x1, y1, x2, y2] = ARM[a].stop;
+    el("line", {x1, y1, x2, y2, stroke: "var(--ink-2)", "stroke-width": 2, opacity: .6}, g);
+    // signal head: three lamps, red on top
+    const [hx, hy] = HEAD[a];
+    el("rect", {x: hx, y: hy, width: 18, height: 50, rx: 5, fill: "var(--page)",
+                stroke: "var(--border)"}, g);
+    const lamps = {};
+    ["RED", "AMBER", "GREEN"].forEach((c, i) => {
+      lamps[c] = el("circle", {cx: hx + 9, cy: hy + 9 + i * 16, r: 6}, g);
+    });
+    const [lx, ly] = LABEL[a];
+    const label = el("text", {x: lx, y: ly, "text-anchor": "middle", "font-size": 12,
+                             "font-weight": 600, fill: "var(--ink-2)"}, g);
+    label.textContent = a[0].toUpperCase();
+    J[a] = {wash, arrow, lamps, label};
+  }
+  const cam = el("text", {x: 214, y: 16, "font-size": 9.5, fill: "var(--muted)"}, svg);
+  cam.textContent = "camera";
+  J.center = el("text", {x: 160, y: 165, "text-anchor": "middle", "font-size": 13,
+                         "font-weight": 600, fill: "var(--ink-1)"}, svg);
+}
+
+function renderJunction(s) {
+  for (const a of APPROACHES) {
+    const colour = (s.aspects || {})[a] || "RED";
+    for (const [c, lamp] of Object.entries(J[a].lamps)) {
+      const on = c === colour;
+      lamp.setAttribute("fill", on ? `var(${LAMP_VAR[c]})`
+        : `color-mix(in srgb, var(${LAMP_VAR[c]}) 16%, var(--page))`);
+    }
+    const active = s.active === a;
+    const token = colour === "GREEN" ? "--good" : "--warning";
+    J[a].wash.setAttribute("fill", active ? `color-mix(in srgb, var(${token}) 18%, transparent)` : "transparent");
+    J[a].arrow.setAttribute("stroke", active ? `var(${token})` : "transparent");
+    J[a].label.setAttribute("fill", active ? "var(--ink-1)" : "var(--ink-2)");
+  }
+  J.center.textContent = s.active ? NAMES[s.active] : "all red";
+}
+
+/* ---------------------------------------------------------------- now */
+function intervalLabel(iv) {
+  if (!iv) return "Stopped";
+  const a = {N: "North", E: "East", S: "South", W: "West"}[iv[0]];
+  const stage = iv.slice(2);
+  if (stage === "ALL_RED") return `All red · clearing after ${a.toLowerCase()}`;
+  return `${a} ${stage.toLowerCase()}`;
+}
+function renderNow(s) {
+  const r = s.remaining;
+  $("remaining").replaceChildren(document.createTextNode(fmt(r)));
+  const u = document.createElement("small"); u.textContent = "s"; $("remaining").append(u);
+  $("now-label").textContent = intervalLabel(s.interval);
+  $("now-meta").textContent = s.duration ? `${fmt(s.duration)} s interval · cycle ${s.cycle ?? 0}` : "";
+  const colour = s.active ? s.aspects[s.active] : "RED";
+  setBadge($("serving-badge"), s.active ? `${NAMES[s.active]} ${colour.toLowerCase()}` : "All red",
+           s.active ? LAMP_VAR[colour] : "--critical");
+  const p = s.duration ? Math.min(1, Math.max(0, 1 - r / s.duration)) : 0;
+  $("interval-progress").style.width = (p * 100).toFixed(1) + "%";
+}
+
+/* ---------------------------------------------------------------- demand */
+function renderDemand(s) {
+  $("score").textContent = s.known ? fmt(s.score) : "--";
+  const band = s.known ? s.band : "UNKNOWN";
+  setBadge($("band"), band === "UNKNOWN" ? "unknown" : band.toLowerCase(), BAND[band] || "--muted");
+  const frac = s.known ? Math.min(1, (s.score || 0) / s.lane_capacity) : 0;
+  $("capacity-fill").style.width = (frac * 100).toFixed(1) + "%";
+  $("capacity-note").textContent = s.known
+    ? `${Math.round(frac * 100)}% of lane capacity (${fmt(s.lane_capacity)} PCU)`
+    : `Demand unknown: ${s.reason || "waiting for data"}`;
+  const ul = $("chips");
+  const entries = Object.entries(s.counts || {}).filter(e => e[1]).sort((a, b) => b[1] - a[1]);
+  ul.replaceChildren();
+  if (!entries.length && s.known) {
+    const li = document.createElement("li"); li.textContent = "no vehicles"; ul.append(li);
+  }
+  for (const [name, n] of entries) {
+    const li = document.createElement("li");
+    const dot = document.createElement("span"); dot.className = "dot";
+    dot.style.background = `var(--cls-${["car","truck","bus","motorcycle","bicycle","train"].includes(name) ? name : "other"})`;
+    const label = document.createElement("span"); label.textContent = name;
+    const b = document.createElement("b"); b.textContent = n;
+    li.append(dot, label, b); ul.append(li);
+  }
+}
+
+/* ---------------------------------------------------------------- green */
+function renderGreen(s) {
+  const last = (s.cycles || [])[0];
+  $("gmin").textContent = `${fmt(s.min_green)} s min`;
+  $("gmax").textContent = `${fmt(s.max_green)} s max`;
+  const fill = $("green-fill");
+  if (!last) {
+    $("granted").textContent = "--"; setBadge($("grant-kind"), "no grant yet", "--muted");
+    fill.style.width = "0"; $("grant-note").textContent = " "; return;
+  }
+  const [label, token] = KIND[last.kind] || [last.kind, "--muted"];
+  setBadge($("grant-kind"), label, token);
+  if (last.kind === "skipped") {
+    $("granted").textContent = "0";
+    fill.style.width = "0";
+    $("grant-note").textContent = `Cycle ${last.cycle}: north was empty, so its turn was skipped.`;
+    return;
+  }
+  $("granted").textContent = fmt(last.green);
+  const span = Math.max(0.001, s.max_green - s.min_green);
+  const frac = Math.min(1, Math.max(0, (last.green - s.min_green) / span));
+  fill.style.width = (6 + frac * 94).toFixed(1) + "%";
+  fill.style.background = last.kind === "oversaturated" ? "var(--critical)" : "var(--series-1)";
+  const note = $("grant-note");
+  note.className = "note" + (last.kind === "oversaturated" ? " warn" : "");
+  note.textContent = last.kind === "oversaturated"
+    ? `Cycle ${last.cycle}: the queue needed ${fmt(last.raw)} s; capped at ${fmt(last.green)} s.`
+    : last.score == null ? `Cycle ${last.cycle}: ${label}.`
+    : `Cycle ${last.cycle}: ${fmt(last.score)} PCU → ${fmt(last.green)} s.`;
+}
+
+/* ---------------------------------------------------------------- cycle */
+let planKey = "";
+function renderTimeline(s) {
+  const plan = s.plan || [];
+  if (!plan.length) return;
+  const total = plan.reduce((t, p) => t + p.dur, 0);
+  const key = plan.map(p => p.name + p.dur).join("|");
+  const track = $("track"), groups = $("groups");
+  if (key !== planKey) {
+    planKey = key;
+    track.replaceChildren(); groups.replaceChildren();
+    plan.forEach((p, i) => {
+      const d = document.createElement("div");
+      d.className = "seg " + (p.stage === "GREEN" ? "green" : p.stage === "AMBER" ? "amber" : "red");
+      d.style.flex = `${Math.max(p.dur, 0.0001)} 1 0`;
+      if (!p.dur) d.style.display = "none";
+      d.tabIndex = 0; d.dataset.i = i;
+      const text = `${NAMES[p.approach]} ${p.stage === "ALL_RED" ? "all red" : p.stage.toLowerCase()}`;
+      d.setAttribute("aria-label", `${text}, ${fmt(p.dur)} seconds`);
+      const show = e => { const b = d.getBoundingClientRect();
+        showTip(e && e.clientX != null ? e.clientX : b.left + b.width / 2, b.top,
+                `${fmt(p.dur)} s`, [text]); };
+      d.addEventListener("pointermove", show); d.addEventListener("focus", () => show());
+      d.addEventListener("pointerleave", hideTip); d.addEventListener("blur", hideTip);
+      track.append(d);
+    });
+    for (const a of APPROACHES) {
+      const dur = plan.filter(p => p.approach === a).reduce((t, p) => t + p.dur, 0);
+      const g = document.createElement("div");
+      g.dataset.a = a;
+      g.style.flex = `${Math.max(dur, 0.0001)} 1 0`;
+      if (!dur) g.style.display = "none";
+      const green = plan.find(p => p.approach === a && p.stage === "GREEN");
+      const secs = fmt(green ? green.dur : 0, 0);
+      // narrow groups get the short form; the full text is on hover
+      g.textContent = (dur / total) * track.clientWidth < 70 ? `${a[0].toUpperCase()} ${secs}s`
+                                                            : `${NAMES[a]} · ${secs} s`;
+      g.title = `${NAMES[a]}: ${secs} s green${a === "north" ? ", adaptive" : ", fixed"}`;
+      groups.append(g);
+    }
+    $("cycle-total").textContent = `cycle ${fmt(total, 0)} s`;
+  }
+  $("key-allred").style.display = s.all_red > 0 ? "" : "none";
+  const idx = s.plan_index ?? -1;
+  let pos = 0;
+  plan.forEach((p, i) => { if (i < idx) pos += p.dur; });
+  if (idx >= 0) pos += Math.min(plan[idx].dur, (s.duration || 0) - (s.remaining || 0));
+  [...track.children].forEach((d, i) => d.classList.toggle("future", i > idx));
+  [...groups.children].forEach(g => g.classList.toggle("on", g.dataset.a === s.active));
+  // the cursor sits over the track; account for the 2px gaps between shown parts
+  const shown = [...track.children].filter(d => d.style.display !== "none");
+  const width = track.clientWidth - 2 * Math.max(0, shown.length - 1);
+  const gapsBefore = shown.filter(d => +d.dataset.i < idx).length;
+  $("cursor").style.left = (total ? (pos / total) * width + gapsBefore * 2 : 0) + "px";
+}
+
+/* ---------------------------------------------------------------- history */
+let H = {pts: [], x: null, y: null, focusIdx: -1, bands: []};
+function niceMax(v) {
+  const steps = [2, 4, 5, 8, 10, 12, 16, 20, 25, 30, 40, 50];
+  return steps.find(s => s >= v) || Math.ceil(v / 10) * 10;
+}
+function renderHistory(s) {
+  const svg = $("history");
+  const W = svg.clientWidth || 600, Hh = svg.clientHeight || 220;
+  const m = {l: 34, r: 64, t: 12, b: 24};
+  const pts = (s.history || []);
+  const now = pts.length ? pts[pts.length - 1][0] : 0;
+  const span = 180;
+  const maxScore = Math.max(s.lane_capacity || 8, ...pts.map(p => p[1] ?? 0));
+  const yMax = niceMax(maxScore * 1.08);
+  const x = t => m.l + (1 - (now - t) / span) * (W - m.l - m.r);
+  const y = v => m.t + (1 - v / yMax) * (Hh - m.t - m.b);
+  svg.setAttribute("viewBox", `0 0 ${W} ${Hh}`);
+  svg.replaceChildren();
+
+  // north-green bands: context for "green given vs demand"
+  H.bands = [];
+  for (const c of (s.cycles || [])) {
+    if (c.kind === "skipped" || c.t == null) continue;
+    const t0 = Math.max(c.t, now - span), t1 = Math.min(c.t + c.green, now);
+    if (t1 <= t0) continue;
+    H.bands.push([c.t, c.t + c.green]);
+    el("rect", {x: x(t0), y: m.t, width: Math.max(1, x(t1) - x(t0)), height: Hh - m.t - m.b,
+                fill: "var(--good)", opacity: .14}, svg);
+  }
+  // grid + y ticks
+  const step = yMax <= 10 ? 2 : yMax <= 20 ? 4 : 10;
+  for (let v = 0; v <= yMax + 1e-9; v += step) {
+    el("line", {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v),
+                stroke: v === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1}, svg);
+    const t = el("text", {x: m.l - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11,
+                          fill: "var(--muted)", "font-variant-numeric": "tabular-nums"}, svg);
+    t.textContent = v;
+  }
+  // x ticks: minutes ago
+  for (const ago of [180, 120, 60, 0]) {
+    const t = el("text", {x: x(now - ago), y: Hh - 6, "text-anchor": ago === 180 ? "start" : ago === 0 ? "end" : "middle",
+                          "font-size": 11, fill: "var(--muted)"}, svg);
+    t.textContent = ago ? `−${ago / 60} min` : "now";
+  }
+  // lane capacity reference
+  const cap = s.lane_capacity;
+  if (cap) {
+    el("line", {x1: m.l, x2: W - m.r, y1: y(cap), y2: y(cap), stroke: "var(--muted)", "stroke-width": 1}, svg);
+    const t = el("text", {x: W - m.r + 6, y: y(cap) + 4, "font-size": 11, fill: "var(--muted)"}, svg);
+    t.textContent = "lane full";
+  }
+  // series: 2px line + 10% wash, broken where demand was unknown
+  const visible = pts.filter(p => now - p[0] <= span);
+  let line = "", area = "", run = [];
+  const flush = () => {
+    if (run.length > 1) {
+      line += "M" + run.map(p => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join(" L");
+      area += `M${x(run[0][0]).toFixed(1)} ${y(0)} L` +
+        run.map(p => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join(" L") +
+        ` L${x(run[run.length - 1][0]).toFixed(1)} ${y(0)} Z`;
+    }
+    run = [];
+  };
+  for (const p of visible) { if (p[1] == null) flush(); else run.push(p); }
+  flush();
+  el("path", {d: area, fill: "var(--series-1)", opacity: .10}, svg);
+  el("path", {d: line, fill: "none", stroke: "var(--series-1)", "stroke-width": 2,
+              "stroke-linejoin": "round", "stroke-linecap": "round"}, svg);
+  // end dot (with surface ring) + direct label of the latest value only
+  const last = [...visible].reverse().find(p => p[1] != null);
+  if (last) {
+    el("circle", {cx: x(last[0]), cy: y(last[1]), r: 6, fill: "var(--surface)"}, svg);
+    el("circle", {cx: x(last[0]), cy: y(last[1]), r: 4, fill: "var(--series-1)"}, svg);
+    const t = el("text", {x: x(last[0]) + 10, y: y(last[1]) + 4, "font-size": 12,
+                          "font-weight": 600, fill: "var(--ink-1)"}, svg);
+    t.textContent = fmt(last[1]);
+  }
+  // crosshair layer (drawn on demand)
+  H.cross = el("line", {y1: m.t, y2: Hh - m.b, stroke: "var(--ink-2)", "stroke-width": 1, opacity: 0}, svg);
+  H.dot = el("circle", {r: 4, fill: "var(--series-1)", stroke: "var(--surface)", "stroke-width": 2, opacity: 0}, svg);
+  H.pts = visible; H.x = x; H.y = y; H.now = now; H.m = m; H.W = W;
+  if (H.focusIdx >= 0) showPoint(Math.min(H.focusIdx, visible.length - 1));
+  else if (H.hoverX != null) hoverAt(H.hoverX);
+}
+function showPoint(i) {
+  const p = H.pts[i]; if (!p) return;
+  const svg = $("history"), b = svg.getBoundingClientRect();
+  const cx = H.x(p[0]);
+  H.cross.setAttribute("x1", cx); H.cross.setAttribute("x2", cx); H.cross.setAttribute("opacity", 1);
+  if (p[1] != null) { H.dot.setAttribute("cx", cx); H.dot.setAttribute("cy", H.y(p[1])); H.dot.setAttribute("opacity", 1); }
+  else H.dot.setAttribute("opacity", 0);
+  const ago = Math.round(H.now - p[0]);
+  const green = H.bands.some(([a, z]) => p[0] >= a && p[0] <= z);
+  showTip(b.left + cx * (b.width / H.W), b.top + (p[1] != null ? H.y(p[1]) : H.m.t),
+          p[1] == null ? "unknown" : `${fmt(p[1])} PCU`,
+          [ago ? `${ago} s ago` : "now", ...(green ? ["north green"] : [])]);
+}
+function hoverAt(clientX) {
+  const svg = $("history"), b = svg.getBoundingClientRect();
+  const px = (clientX - b.left) * (H.W / b.width);
+  if (!H.pts.length || px < H.m.l || px > H.W - H.m.r + 8) { clearPoint(); return; }
+  let best = 0, bd = Infinity;
+  H.pts.forEach((p, i) => { const d = Math.abs(H.x(p[0]) - px); if (d < bd) { bd = d; best = i; } });
+  showPoint(best);
+}
+function clearPoint() {
+  if (H.cross) H.cross.setAttribute("opacity", 0);
+  if (H.dot) H.dot.setAttribute("opacity", 0);
+  hideTip();
+}
+(() => {
+  const svg = $("history");
+  svg.addEventListener("pointermove", e => { H.hoverX = e.clientX; H.focusIdx = -1; hoverAt(e.clientX); });
+  svg.addEventListener("pointerleave", () => { H.hoverX = null; clearPoint(); });
+  svg.addEventListener("focus", () => { H.focusIdx = H.pts.length - 1; showPoint(H.focusIdx); });
+  svg.addEventListener("blur", () => { H.focusIdx = -1; clearPoint(); });
+  svg.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    H.focusIdx = Math.max(0, Math.min(H.pts.length - 1, H.focusIdx + (e.key === "ArrowLeft" ? -1 : 1)));
+    showPoint(H.focusIdx);
+  });
+})();
+
+/* ---------------------------------------------------------------- cycles */
+function renderCycles(s) {
+  const body = $("cycles");
+  const rows = s.cycles || [];
+  $("cycles-empty").style.display = rows.length ? "none" : "block";
+  body.replaceChildren();
+  for (const c of rows) {
+    const tr = document.createElement("tr");
+    const td = (text, cls) => { const d = document.createElement("td"); d.textContent = text;
+                                if (cls) d.className = cls; tr.append(d); return d; };
+    td(c.cycle);
+    td(c.score == null ? "--" : `${fmt(c.score)} PCU`, "n");
+    td(c.kind === "skipped" ? "0 s" : `${fmt(c.green)} s`, "n");
+    const [label, token] = KIND[c.kind] || [c.kind, "--muted"];
+    const cell = td("");
+    const b = document.createElement("span"); b.className = "badge";
+    const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = `var(${token})`;
+    const t = document.createElement("span"); t.textContent = label;
+    b.append(dot, t); cell.append(b);
+    body.append(tr);
+  }
+}
+
+/* ---------------------------------------------------------------- header */
+function pill(dotToken, ...parts) {
+  const p = document.createElement("span"); p.className = "pill";
+  if (dotToken) { const d = document.createElement("span"); d.className = "dot";
+                  d.style.background = `var(${dotToken})`; p.append(d); }
+  for (const [text, bold] of parts) {
+    const n = document.createElement(bold ? "b" : "span"); n.textContent = text; p.append(n);
+  }
+  return p;
+}
+function renderHeader(s, live) {
+  const pills = $("pills");
+  const list = [live ? pill("--good", ["Live", true]) : pill("--critical", ["Disconnected", true])];
+  if (s) {
+    list.push(pill(null, ["Mode ", false], [s.mode || "adaptive", true]));
+    const st = s.status || {};
+    if (st.esp32) list.push(pill(st.esp32 === "connected" ? "--good" : "--warning",
+                                 ["ESP32 ", false], [st.esp32, true]));
+    if (s.detect_fps) list.push(pill(null, ["Detector ", false], [`${fmt(s.detect_fps)} FPS`, true]));
+    if (s.uptime != null) {
+      const m = Math.floor(s.uptime / 60), sec = Math.floor(s.uptime % 60);
+      list.push(pill(null, ["Up ", false], [`${m}:${String(sec).padStart(2, "0")}`, true]));
+    }
+    if (s.source) $("source").textContent = `Four-way junction · north demand from ${s.source}`;
+    if (s.formula) $("formula").textContent = s.formula;
+  }
+  pills.replaceChildren(...list);
+}
+
+/* ---------------------------------------------------------------- loop */
+let last = null, lastOk = 0, videoOn = false;
+function render(s) {
+  renderJunction(s); renderNow(s); renderDemand(s); renderGreen(s);
+  renderTimeline(s); renderHistory(s); renderCycles(s);
+  if (s.has_video && !videoOn) {
+    videoOn = true; $("video").src = "/video"; $("video-card").classList.add("on");
+  }
+}
+async function poll() {
+  try {
+    const r = await fetch("/state", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    last = await r.json(); lastOk = Date.now();
+    render(last);
+  } catch (e) { /* keep the last frame; the header says we are disconnected */ }
+  const live = Date.now() - lastOk < 2000 && last && last.interval;
+  $("main").classList.toggle("stale", !live);
+  renderHeader(last, live);
+}
+buildJunction();
+poll();
+setInterval(poll, 250);
+window.addEventListener("resize", () => { planKey = ""; if (last) render(last); });
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toy Vehicle Detector</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #222220;
+    --ink-1: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --border: rgba(255, 255, 255, 0.10);
+    --good: #0ca30c; --critical: #d03b3b;
+    --cls-car: #3987e5; --cls-truck: #d95926; --cls-bus: #199e70;
+    --cls-motorcycle: #c98500; --cls-bicycle: #d55181; --cls-train: #0ca30c;
+    --cls-other: #898781;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f3f2ee;
+      --ink-1: #0b0b0b; --ink-2: #52514e; --grid: #e1e0d9;
+      --border: rgba(11, 11, 11, 0.10);
+      --cls-car: #2a78d6; --cls-truck: #eb6834; --cls-bus: #1baf7a;
+      --cls-motorcycle: #eda100; --cls-bicycle: #e87ba4; --cls-train: #008300;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink-1);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 18px 40px; transition: opacity .3s; }
+  main.stale { opacity: .55; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+           gap: 10px 20px; margin-bottom: 16px; }
+  h1 { font-size: 1.25rem; font-weight: 650; margin: 0; }
+  .sub { color: var(--ink-2); font-size: .82rem; margin-top: 2px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+          background: var(--surface); border: 1px solid var(--border); font-size: .76rem;
+          color: var(--ink-2); white-space: nowrap; }
+  .pill b { color: var(--ink-1); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); }
+  .grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+          align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .side { display: grid; gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+          padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: .78rem; font-weight: 600; color: var(--ink-2); margin: 0 0 10px; }
+  /* fixed 4:3 box, so the layout does not jump before the first frame */
+  .stage { background: #000; border-radius: 8px; overflow: hidden; line-height: 0;
+           aspect-ratio: 4 / 3; }
+  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .hero { font-size: 64px; font-weight: 650; line-height: 1; letter-spacing: -.02em; }
+  .stat { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; }
+  .stat .v { font-size: 26px; font-weight: 650; }
+  .stat .u { color: var(--ink-2); font-size: .85rem; }
+  .bars { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px;
+          align-items: center; }
+  .bars .name { display: flex; align-items: center; gap: 6px; font-size: .84rem; }
+  .bars .lane { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .bars .bar { height: 12px; border-radius: 0 4px 4px 0; min-width: 2px;
+               transition: width .3s ease; }
+  .bars .val { font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--muted); font-size: .84rem; }
+  footer { margin-top: 16px; color: var(--muted); font-size: .76rem; }
+</style>
+</head>
+<body>
+<main id="main">
+  <header>
+    <div>
+      <h1>Toy Vehicle Detector</h1>
+      <div class="sub">YOLO on Raspberry Pi · live per-type counts</div>
+    </div>
+    <div class="pills" id="pills" aria-live="polite"></div>
+  </header>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="h-video">
+      <h2 id="h-video">Camera</h2>
+      <div class="stage"><img src="/video" alt="Live camera view with detected toy vehicles outlined and labelled"></div>
+    </section>
+
+    <div class="side">
+      <section class="card" aria-labelledby="h-now">
+        <h2 id="h-now">Vehicles in view now</h2>
+        <div class="hero" id="now">0</div>
+        <div class="stat"><span class="v" id="total">–</span><span class="u">seen this session</span></div>
+      </section>
+
+      <section class="card" aria-labelledby="h-types">
+        <h2 id="h-types">In view by type</h2>
+        <div class="bars" id="types" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div class="empty" id="types-empty">Waiting for detections…</div>
+      </section>
+
+      <section class="card" aria-labelledby="h-seen">
+        <h2 id="h-seen">Seen this session by type</h2>
+        <div class="bars" id="seen"></div>
+        <div class="empty" id="seen-empty">Nothing counted yet.</div>
+      </section>
+    </div>
+  </div>
+
+  <footer>Press Ctrl+C in the terminal to stop.</footer>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KNOWN = ["car", "truck", "bus", "motorcycle", "bicycle", "train"];
+
+function bars(container, emptyNote, counts, emptyText) {
+  const entries = Object.entries(counts || {}).filter(e => e[1] > 0).sort((a, b) => b[1] - a[1]);
+  container.replaceChildren();
+  emptyNote.style.display = entries.length ? "none" : "block";
+  if (emptyText) emptyNote.textContent = emptyText;
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  for (const [name, n] of entries) {
+    const label = document.createElement("div"); label.className = "name";
+    const dot = document.createElement("span"); dot.className = "dot";
+    const token = `var(--cls-${KNOWN.includes(name) ? name : "other"})`;
+    dot.style.background = token;
+    const text = document.createElement("span"); text.textContent = name;
+    label.append(dot, text);
+    const lane = document.createElement("div"); lane.className = "lane";
+    const bar = document.createElement("div"); bar.className = "bar";
+    bar.style.background = token; bar.style.width = `calc((100% - 3em) * ${n / max})`;
+    const val = document.createElement("span"); val.className = "val"; val.textContent = n;
+    lane.append(bar, val);
+    container.append(label, lane);
+  }
+}
+
+function pill(dotToken, label, value) {
+  const p = document.createElement("span"); p.className = "pill";
+  if (dotToken) { const d = document.createElement("span"); d.className = "dot";
+                  d.style.background = `var(${dotToken})`; p.append(d); }
+  const a = document.createElement(value == null ? "b" : "span"); a.textContent = label; p.append(a);
+  if (value != null) { const b = document.createElement("b"); b.textContent = value; p.append(b); }
+  return p;
+}
+
+let lastOk = 0, last = null;
+async function tick() {
+  try {
+    const r = await fetch("/stats", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    const s = await r.json(); last = s; lastOk = Date.now();
+    $("now").textContent = s.total_now ?? 0;
+    $("total").textContent = s.total_seen == null ? "–" : s.total_seen;
+    bars($("types"), $("types-empty"), s.counts, "No vehicles in view.");
+    if (s.by_type_seen == null) {
+      bars($("seen"), $("seen-empty"), {}, "Tracking is off (--no-track).");
+    } else {
+      bars($("seen"), $("seen-empty"), s.by_type_seen, "Nothing counted yet.");
+    }
+  } catch (e) { /* keep the last frame; the header says we are disconnected */ }
+  const live = Date.now() - lastOk < 2000;
+  $("main").classList.toggle("stale", !live);
+  const pills = [live ? pill("--good", "Live") : pill("--critical", "Disconnected")];
+  if (last && last.camera_fps) pills.push(pill(null, "Camera ", `${last.camera_fps.toFixed(0)} FPS`));
+  if (last && last.detect_fps) pills.push(pill(null, "Detector ", `${last.detect_fps.toFixed(1)} FPS`));
+  $("pills").replaceChildren(...pills);
+}
+tick();
+setInterval(tick, 500);
+</script>
+</body>
+</html>
